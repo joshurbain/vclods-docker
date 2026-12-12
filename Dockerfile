@@ -1,29 +1,28 @@
 FROM oraclelinux:8
 
-# Automatically set by Docker when --platform is passed to docker build
-ARG TARGETARCH
-
 RUN dnf -y update && dnf clean all && \
     dnf install -y python3 python3-pip git findutils gettext ksh mysql which rsyslog sudo passwd \
                    logrotate postgresql psmisc sshpass epel-release jq
 
-# Install SQL Server tools (SQLCMD) — amd64 only
-RUN if [ "$TARGETARCH" = "amd64" ]; then \
-      curl -o /etc/yum.repos.d/msprod.repo https://packages.microsoft.com/config/rhel/8/prod.repo && \
-      ACCEPT_EULA=Y dnf install -y mssql-tools unixODBC-devel && \
-      ln -s /opt/mssql-tools/bin/sqlcmd /usr/local/bin/sqlcmd; \
-    fi
+# Install SQL Server tools 18 (sqlcmd) — published for both amd64 and arm64.
+# NOTE: sqlcmd 18 encrypts and validates the server certificate by default. For servers
+# with a private CA, add the CA cert to /etc/pki/ca-trust/source/anchors/ and run update-ca-trust.
+RUN curl -o /etc/yum.repos.d/msprod.repo https://packages.microsoft.com/config/rhel/8/prod.repo && \
+    ACCEPT_EULA=Y dnf install -y mssql-tools18 unixODBC-devel && \
+    dnf clean all && \
+    ln -s /opt/mssql-tools18/bin/sqlcmd /usr/local/bin/sqlcmd
 
 WORKDIR /app/scripts
 COPY ./vclods /app
 
-# Install Oracle Instant Client and SQL*Plus — amd64 only
-RUN if [ "$TARGETARCH" = "amd64" ]; then \
-      dnf install -y oracle-instantclient-release-el8 && \
-      dnf install -y oracle-instantclient-basic oracle-instantclient-sqlplus oracle-instantclient-tools && \
-      ln -s /usr/lib/oracle/21/client64/lib/network/admin /app/oracle_config; \
-    fi
-ENV PATH="/usr/lib/oracle/21/client64/bin:$PATH"
+RUN dnf install -y oracle-instantclient-release-23ai-el8 && \
+    dnf install -y oracle-instantclient-basic oracle-instantclient-sqlplus oracle-instantclient-tools && \
+    dnf clean all && \
+    mkdir -p /app/oracle_config
+
+# TNS_ADMIN points Oracle Net at the bind-mounted config dir (tnsnames.ora, sqlnet.ora, wallets)
+ENV PATH="/usr/lib/oracle/23/client64/bin:$PATH" \
+    TNS_ADMIN=/app/oracle_config
 
 RUN chmod +x /app/INSTALL.sh /app/run_tests.sh && \
     /app/INSTALL.sh

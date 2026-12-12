@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 This repo is a Docker wrapper around the [VCLODs framework](https://github.com/cstobey/vclods), which lives as a git submodule at `./vclods/`.
 
 ```
-./Dockerfile          # OracleLinux 8 image; installs ksh, mysql, mssql-tools (amd64 only), Oracle client (amd64 only)
+./Dockerfile          # OracleLinux 8 image; installs ksh, mysql, mssql-tools18, Oracle Instant Client 23 (amd64 + arm64)
 ./docker-entrypoint.sh # Writes /etc/vclods from env vars at container start, then drops to bash
 ./full_build.sh       # Convenience: rm old container → build → run → exec shell
 ./scripts/            # Bind-mounted to /app/scripts inside the container; put user scripts here
@@ -91,7 +91,7 @@ Extension implementations live in `vclods/extensions/`. Each extension is a ksh 
 
 ### Connection variable resolution
 
-`.sql` uses the `SRC` prefix (default `VCLOD_SRC_`); `.dst` uses the `DST` prefix (default `VCLOD_DST_`). If `VCLOD_SRC_HOST` is unset, VCLODs falls back to `VCLOD_MYSQL_HOST` (engine-specific), then `VCLOD_HOST`. Supported engines: `mysql`, `mssql`, `mssql` (amd64 only), `oracle` (amd64 only), `postgres`.
+`.sql` uses the `SRC` prefix (default `VCLOD_SRC_`); `.dst` uses the `DST` prefix (default `VCLOD_DST_`). If `VCLOD_SRC_HOST` is unset, VCLODs falls back to `VCLOD_MYSQL_HOST` (engine-specific), then `VCLOD_HOST`. Supported engines: `mysql`, `mssql`, `oracle`, `postgres`.
 
 ### Locking
 
@@ -103,6 +103,8 @@ All stdout at the end of the extension pipe goes to log files (`$LOG_BASE_DIR`) 
 
 ## Platform Notes
 
-- **amd64 only**: `mssql-tools` (sqlcmd) and Oracle Instant Client are not installed on arm64 builds.
+- **amd64 and arm64 are at parity**: both install Oracle Instant Client 23 (`sqlplus`, under `/usr/lib/oracle/23/client64`) and `mssql-tools18` (`sqlcmd`, symlinked to `/usr/local/bin/sqlcmd`). Instant Client 21 and `mssql-tools` v17 were x86_64-only, which is why they were replaced.
+- `TNS_ADMIN=/app/oracle_config` — Oracle reads `tnsnames.ora` / `sqlnet.ora` from the bind-mounted `./oracle_config`.
+- `sqlcmd` 18 encrypts and validates the server certificate by default. For SQL Servers using a private CA, add the CA cert to `/etc/pki/ca-trust/source/anchors/` and run `update-ca-trust` rather than disabling verification. Extra sqlcmd flags can be passed via `MSSQL_CONN_OPT`.
 - `VCLOD_USE_CGROUP=0` is hardcoded in `docker-entrypoint.sh` — cgroups are disabled in the Docker environment.
 - `LIBMYSQL_ENABLE_CLEARTEXT_PLUGIN=y` is set for legacy MySQL auth compatibility.
