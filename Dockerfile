@@ -12,6 +12,7 @@ RUN curl -o /etc/yum.repos.d/msprod.repo https://packages.microsoft.com/config/r
     dnf clean all && \
     ln -s /opt/mssql-tools18/bin/sqlcmd /usr/local/bin/sqlcmd
 
+# The framework comes from the vclods submodule's working tree
 WORKDIR /app/scripts
 COPY ./vclods /app
 
@@ -24,7 +25,7 @@ RUN dnf install -y oracle-instantclient-release-23ai-el8 && \
 ENV PATH="/usr/lib/oracle/23/client64/bin:$PATH" \
     TNS_ADMIN=/app/oracle_config
 
-RUN chmod +x /app/INSTALL.sh /app/run_tests.sh && \
+RUN chmod +x /app/INSTALL.sh /app/test/run_tests.sh && \
     /app/INSTALL.sh
 
 RUN touch /app/test/secure_config

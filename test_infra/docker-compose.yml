@@ -1,0 +1,114 @@
+# Throwaway stack for the test suite. Start it with docker_run_tests.sh, which supplies the passwords.
+# Paths are relative to this file (test_infra/); the image is built from the repo root, one level up.
+# Nothing is published to the host and the network has no route out.
+name: vclods-tests
+
+services:
+  mariadb:
+    image: ${MARIADB_TAG:-mariadb:10.11}
+    environment:
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+      MARIADB_DATABASE: test
+      MARIADB_USER: vclods_test
+      MARIADB_PASSWORD: ${NT_MARIADB_PASSWORD:?start the stack with docker_run_tests.sh}
+    volumes:
+      - ./mariadb_init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    networks: [testnet]
+
+  postgres:
+    image: ${POSTGRES_TAG:-postgres:16}
+    environment:
+      POSTGRES_DB: test
+      POSTGRES_USER: vclods_test
+      POSTGRES_PASSWORD: ${NT_POSTGRES_PASSWORD:?start the stack with docker_run_tests.sh}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vclods_test -d test"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    networks: [testnet]
+
+  # --all-engines only (profile all-engines): real SQL Server and Oracle. docker_run_tests.sh starts them and waits.
+  mssql:
+    profiles: [all-engines]
+    image: ${MSSQL_TAG:-mcr.microsoft.com/mssql/server:2022-latest}
+    platform: linux/amd64 # no arm64 image exists; Docker Desktop runs it under emulation on Apple silicon
+    environment:
+      ACCEPT_EULA: "Y" # accepted for test use (Developer edition, not licensed for production)
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${NT_MSSQL_SA_PASSWORD:?start the stack with docker_run_tests.sh}
+    volumes:
+      - ./.engines_tls:/certs:ro # per-run server certificate signed by a per-run CA (made by docker_run_tests.sh)
+    # use the per-run certificate and force encryption; clients verify it against the CA, nothing disables checking
+    command:
+      - /bin/bash
+      - -c
+      - >-
+        cp /certs/mssql.pem /certs/mssql.key /var/opt/mssql/ && chmod 600 /var/opt/mssql/mssql.key &&
+        printf '[network]\ntlscert = /var/opt/mssql/mssql.pem\ntlskey = /var/opt/mssql/mssql.key\ntlsprotocols = 1.2\nforceencryption = 1\n' >/var/opt/mssql/mssql.conf &&
+        exec /opt/mssql/bin/sqlservr
+    healthcheck:
+      # port 1433 accepting connections; run_tests.sh then retries the first (verified, encrypted) login
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/1433"]
+      interval: 5s
+      timeout: 5s
+      retries: 120
+    networks: [testnet]
+
+  oracle:
+    profiles: [all-engines]
+    image: ${ORACLE_TAG:-gvenzl/oracle-free:23-slim-faststart} # Oracle Database Free (Free Use Terms), native arm64 and amd64
+    environment:
+      ORACLE_PASSWORD: ${NT_ORACLE_PASSWORD:?start the stack with docker_run_tests.sh}
+      APP_USER: vclods_test # created in the FREEPDB1 pluggable database
+      APP_USER_PASSWORD: ${NT_ORACLE_APP_PASSWORD:?start the stack with docker_run_tests.sh}
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 10s
+      retries: 60
+    networks:
+      testnet:
+        aliases: [oracle.nt.test] # a dotted name, for the framework's EZ-connect (host + SID) branch
+
+  tests:
+    build:
+      context: ..              # the vclods-docker repo root; the framework comes from its vclods submodule
+      dockerfile: Dockerfile
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      NT_MARIADB_HOST: mariadb
+      NT_MARIADB_USER: vclods_test
+      NT_MARIADB_PASSWORD: ${NT_MARIADB_PASSWORD:?start the stack with docker_run_tests.sh}
+      NT_POSTGRES_HOST: postgres
+      NT_POSTGRES_USER: vclods_test
+      NT_POSTGRES_PASSWORD: ${NT_POSTGRES_PASSWORD:?start the stack with docker_run_tests.sh}
+      NT_RESULTS_DIR: /mnt/work
+      NT_MSSQL_HOST: mssql
+      NT_MSSQL_SETUP_SQL: /mnt/test_infra/mssql_setup.sql
+      NT_MSSQL_SA_PASSWORD: ${NT_MSSQL_SA_PASSWORD:?start the stack with docker_run_tests.sh}
+      NT_MSSQL_APP_PASSWORD: ${NT_MSSQL_APP_PASSWORD:?start the stack with docker_run_tests.sh}
+      NT_ORACLE_HOST: oracle
+      NT_ORACLE_EZ_HOST: oracle.nt.test
+      NT_ORACLE_PASSWORD: ${NT_ORACLE_PASSWORD:?start the stack with docker_run_tests.sh}
+      NT_ORACLE_APP_PASSWORD: ${NT_ORACLE_APP_PASSWORD:?start the stack with docker_run_tests.sh}
+    volumes:
+      - ../vclods/test:/mnt/test:ro # the suites from the working tree; copied over /app/test before they run
+      - .:/mnt/test_infra:ro  # docker_entry.sh and mssql_setup.sql
+      - ../vclods/test/work:/mnt/work # logs and diffs of the last run, for reading on the host
+      - ./.engines_tls:/mnt/engines_tls:ro # the per-run CA for SQL Server (empty without --all-engines)
+    command: ["sh", "/mnt/test_infra/docker_entry.sh"]
+    networks: [testnet]
+
+networks:
+  testnet:
+    internal: true

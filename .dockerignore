@@ -1,0 +1,8 @@
+.git
+**/.DS_Store
+**/.engines_tls
+vclods/.git
+# test results and per-run keys: not part of the image, and they would invalidate the build cache on every run
+vclods/test/work
+vclods/test/logs
+vclods/test/files
